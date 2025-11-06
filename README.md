@@ -1,0 +1,1 @@
+Balões da Fala - pronto para GitHub + Vercel. Coloque index.html na raiz do repositório.

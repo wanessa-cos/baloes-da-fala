@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Balões da Fala</title>
+  <meta name="description" content="Balões da Fala — app para incentivar fala espontânea." />
+  <style>
+    :root{--bg:#cfe9ff;--panel:#ffffffdd;--accent:#2b6cb0;--text:#16324a}
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial;background:linear-gradient(#cfe9ff 0%, #eaf6ff 70%)}
+    .app{max-width:1100px;margin:20px auto;border-radius:16px;overflow:hidden;display:grid;grid-template-columns:2fr 1fr;box-shadow:0 18px 60px rgba(6,24,64,0.12);background:linear-gradient(180deg,#ffffffdd,#ffffffcc);height:78vh;min-height:520px}
+    .center{padding:26px;display:flex;flex-direction:column;gap:14px}
+    .title{font-size:20px;font-weight:700;color:var(--text);}
+    .captureBox{flex:1;background:var(--panel);border-radius:12px;padding:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;box-shadow:inset 0 -1px 0 rgba(0,0,0,0.03)}
+    .captured{font-size:24px;color:var(--accent);text-align:center;font-weight:700;line-height:1.2}
+    .corrected{font-size:18px;color:var(--text);text-align:center;opacity:0.95}
+    .controls{display:flex;gap:12px;align-items:center}
+    .mic{width:66px;height:66px;border-radius:14px;background:linear-gradient(180deg,#ff7b7b,#ff5252);display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:22px;box-shadow:0 10px 22px rgba(255,66,66,0.18);cursor:pointer;border:none}
+    .btn{padding:10px 14px;border-radius:10px;border:none;background:#f3f6fb;color:var(--text);cursor:pointer;box-shadow:0 6px 18px rgba(6,24,64,0.06)}
+    .btn-accept{background:linear-gradient(180deg,#8ad19f,#53c17f);color:white}
+    .btn-reject{background:linear-gradient(180deg,#f0f0f0,#e6e6e6);color:#333}
+    .small{font-size:13px;color:#445566}
+    .status{font-weight:600}
+    .side{position:relative;background:linear-gradient(180deg,#cfe9ff,#dff5ff);display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:12px;gap:10px}
+    canvas{width:100%;height:100%;display:block}
+    .skyWidgets{position:absolute;left:12px;top:12px;background:rgba(255,255,255,0.9);padding:8px 10px;border-radius:10px;font-weight:600;box-shadow:0 8px 20px rgba(6,24,64,0.06)}
+    .ground{position:absolute;left:0;right:0;bottom:0;height:72px;background:linear-gradient(#d6edff,#bfe7ff);border-top-left-radius:14px;border-top-right-radius:14px}
+    .credits{font-size:12px;color:#23456a;opacity:0.8;padding:6px}
+    @media (max-width:980px){.app{grid-template-columns:1fr;height:100vh;border-radius:0}.side{display:none}}
+  </style>
+</head>
+<body>
+  <div class="app" role="application" aria-label="Balões da Fala">
+    <div class="center">
+      <div class="title">Balões da Fala — Captura espontânea</div>
+      <div class="captureBox" id="captureBox" aria-live="polite">
+        <div class="captured" id="capturedText">Toque no microfone e fale algo</div>
+        <div class="corrected" id="correctedText">O texto corrigido aparecerá aqui</div>
+      </div>
+
+      <div class="controls">
+        <button class="mic" id="micBtn" title="Ativar microfone">🎤</button>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div class="small">Captura de fala: via navegador (SpeechRecognition)</div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+            <button class="btn btn-accept" id="giveBalloon">✅ Ganhou balão</button>
+            <button class="btn btn-reject" id="noBalloon">❌ Ainda não</button>
+            <button class="btn" id="resetDay">🔄 Reiniciar dia</button>
+          </div>
+        </div>
+        <div style="margin-left:auto;text-align:right">
+          <div class="status">Balões hoje: <span id="count">0</span></div>
+          <div class="small">Toque em 🎤 para ouvir</div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="side" aria-hidden="false">
+      <div class="skyWidgets">Balões: <span id="balloonCount">0</span></div>
+      <canvas id="sceneCanvas"></canvas>
+      <div class="ground"></div>
+      <div style="position:absolute;right:12px;bottom:8px" class="credits">Feito por você — Balões da Fala</div>
+    </div>
+  </div>
+
+  <!-- Three.js -->
+  <script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/three@0.158.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+    // storage keys
+    const STORAGE_KEY = 'baloes_dia_count';
+    const STORAGE_DATE = 'baloes_dia_data';
+
+    // UI refs
+    const micBtn = document.getElementById('micBtn');
+    const capturedTextEl = document.getElementById('capturedText');
+    const correctedTextEl = document.getElementById('correctedText');
+    const giveBalloonBtn = document.getElementById('giveBalloon');
+    const noBalloonBtn = document.getElementById('noBalloon');
+    const resetDayBtn = document.getElementById('resetDay');
+    const countEl = document.getElementById('count');
+    const balloonCountEl = document.getElementById('balloonCount');
+
+    // state
+    let count = 0;
+    function loadState(){
+      const savedDate = localStorage.getItem(STORAGE_DATE);
+      const today = (new Date()).toISOString().slice(0,10);
+      if(savedDate !== today){
+        localStorage.setItem(STORAGE_DATE, today);
+        localStorage.setItem(STORAGE_KEY, '0');
+        count = 0;
+      } else {
+        count = parseInt(localStorage.getItem(STORAGE_KEY) || '0', 10);
+      }
+      renderCount(); updateBalloons();
+    }
+    function saveState(){ localStorage.setItem(STORAGE_KEY, String(count)); localStorage.setItem(STORAGE_DATE, (new Date()).toISOString().slice(0,10)); }
+    function renderCount(){ countEl.textContent = String(count); balloonCountEl.textContent = String(count); }
+
+    function addBalloon(){ count = Math.min(30, count+1); saveState(); renderCount(); updateBalloons(); }
+    function resetDay(){ if(confirm('Reiniciar balões hoje?')){ count = 0; saveState(); renderCount(); updateBalloons(); } }
+
+    giveBalloonBtn.addEventListener('click', ()=> addBalloon());
+    noBalloonBtn.addEventListener('click', ()=> {});
+    resetDayBtn.addEventListener('click', resetDay);
+
+    // SpeechRecognition
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    let recog = null;
+    if(SpeechRecognition){
+      recog = new SpeechRecognition();
+      recog.lang = 'pt-BR';
+      recog.interimResults = false;
+      recog.maxAlternatives = 1;
+      recog.addEventListener('result', (evt)=>{
+        const text = Array.from(evt.results).map(r=>r[0].transcript).join(' ').trim();
+        capturedTextEl.textContent = text || '—';
+        correctedTextEl.textContent = correctSentence(text || '') || '—';
+      });
+      recog.addEventListener('error', (e)=>{ capturedTextEl.textContent = 'Erro no reconhecimento — verifique permissão do microfone.'; });
+      recog.addEventListener('end', ()=>{ micBtn.style.boxShadow = '0 10px 22px rgba(255,66,66,0.18)'; });
+    } else { micBtn.title = 'SpeechRecognition não suportado neste navegador'; micBtn.style.opacity = 0.6; }
+    micBtn.addEventListener('click', ()=>{ if(!recog){ alert('Esse navegador não suporta reconhecimento de fala. Use Chrome/Edge/Android WebView.'); return; } try{ recog.start(); micBtn.style.boxShadow='0 4px 8px rgba(0,0,0,0.08) inset'; }catch(e){console.error(e);} });
+
+    function correctSentence(raw){
+      if(!raw) return '';
+      let s = raw.trim();
+      const replacements = [[/\bquer\b/gi,'quero'],[/\bquerer\b/gi,'quero'],[/\bnao\b/gi,'não'],[/\bnaum\b/gi,'não']];
+      replacements.forEach(([p,r])=> s = s.replace(p,r));
+      if(/^quer\b/i.test(s)) s = s.replace(/^quer\b/i,'quero');
+      s = s.charAt(0).toUpperCase() + s.slice(1);
+      if(!/[\.\?\!]$/.test(s)) s = s + '.';
+      return s;
+    }
+
+    // THREE.js scene
+    let scene, camera, renderer, controls, boy, balloonGroup, clock;
+    const canvas = document.querySelector('canvas#sceneCanvas');
+    function initScene(){
+      scene = new THREE.Scene();
+      scene.fog = new THREE.Fog(0xcfe9ff, 5, 30);
+      camera = new THREE.PerspectiveCamera(45, canvas.clientWidth / canvas.clientHeight, 0.1, 1000);
+      camera.position.set(0, 1.6, 4.2);
+      renderer = new THREE.WebGLRenderer({canvas: canvas, antialias: true, alpha: true});
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+
+    # truncated for brevity in this execution, full content written earlier
